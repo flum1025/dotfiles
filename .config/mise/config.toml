@@ -4,7 +4,6 @@
 age = "latest"
 bun = "latest"             # npm バックエンドの package_manager(下記 settings.npm)。npm:* ツールの導入に必要
 "aqua:neovim/neovim" = "latest"
-aws-vault = "latest"
 awscli = { version = "latest", symlink_bins = "true" }
 bottom = "latest"
 container = "latest"       # Apple のコンテナ CLI(aqua:apple/container)。macOS(Apple Silicon)専用。署名済み .pkg を展開して bin: container を露出
@@ -23,7 +22,9 @@ ripgrep = "latest"
 sshuttle = "latest"
 tmux = "latest"
 "pipx:tmuxp" = "latest"
-"github:sorah/mairu" = "latest"
+# AWS 公式の認証情報デーモン(bin: credsd, creds)。定義は aqua-registry.yaml(独自レジストリ)。
+# postinstall: .pkg の postinstall 相当として LaunchAgent を(再)登録。tty が無い bootstrap でも通るよう警告確認はスキップ
+"aqua:aws/credential-daemon" = { version = "latest", postinstall = "credsd uninstall --user >/dev/null 2>&1 || true; credsd install --user --skip-security-warning" }
 "github:max-sixty/worktrunk" = { version = "latest", exe = "wt" }
 uv = "latest"
 yq = "latest"
@@ -46,10 +47,13 @@ uvx = true
 
 [settings.aqua]
 baked_registry = true
+# 公式未登録ツール用の独自レジストリ(グローバル設定の相対パスは $HOME 基準。mise 2026.12 以降で対応)。baked registry より先に参照される
+registries = [".config/mise/aqua-registry.yaml"]
 
 # 設定ファイルの配置。source 省略時は dotfiles.root 直下の同名パスを参照。
 [dotfiles]
 "~/.config/mise/config.toml" = {}                             # 自己管理
+"~/.config/mise/aqua-registry.yaml" = {}                      # 独自 aqua レジストリ(settings.aqua.registries)
 "~/.zshrc" = {}
 "~/.zprofile" = {}
 "~/.tmux.conf" = {}

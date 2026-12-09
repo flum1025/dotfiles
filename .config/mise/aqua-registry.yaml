@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/aquaproj/aqua/main/json-schema/registry.json
+# 公式 aqua-registry 未登録のツールを mise の aqua backend で入れるための独自レジストリ。
+# config.toml の settings.aqua.registries から参照する。
+packages:
+  # AWS Credential Daemon (credsd / creds)。macOS 向け配布物は署名済み .pkg のみで、
+  # github backend は .pkg を展開できないため aqua backend(format: pkg → pkgutil --expand-full)を使う。
+  # 初回と更新後は `credsd install --user` で LaunchAgent を(再)登録すること。
+  - type: github_release
+    repo_owner: aws
+    repo_name: credential-daemon
+    description: AWS Credential Daemon - keeps AWS credentials off disk, sealed under a hardware-backed key
+    asset: credsd-macos-aarch64.pkg
+    format: pkg
+    files:
+      - name: credsd
+        src: credsd-component.pkg/Payload/Credsd.app/Contents/MacOS/credsd
+      - name: creds
+        src: credsd-component.pkg/Payload/Credsd.app/Contents/Resources/creds
+    checksum:
+      type: github_release
+      asset: SHA256SUMS
+      algorithm: sha256
+    supported_envs:
+      - darwin/arm64
