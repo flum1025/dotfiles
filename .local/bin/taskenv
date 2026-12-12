@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # taskenv: タスク単位で、指定したリポジトリセットの git worktree を
 #   <project>/__tasks/<task>/<repo>
-# に一括作成し、そのタスクディレクトリを tmux の新規ウィンドウで開く。
+# に一括作成し、そのタスクディレクトリを tmux の新規ウィンドウ(herdr の中で実行したときはタブ)で開く。
 # タスクのウィンドウが既にあれば(--repos でリポを後から足したとき等)、新しい
 # ウィンドウは作らず、そのウィンドウにペインを足して組み直す。
 # 配置先は worktrunk の worktree-path テンプレートが決める。
@@ -19,7 +19,7 @@
 #          taskenv --rm <task>                                       # タスクの worktree を全リポから撤去
 #          taskenv --ports [<task>]                                  # 割り当て済みポートを表示
 #          taskenv [--slot <n>] --assign <task>                      # 既存タスクにポートだけ後付けする
-#          taskenv --window <task>                                   # 既存タスクの tmux ウィンドウを開く(あればペインを組み直す)
+#          taskenv --window <task>                                   # 既存タスクの tmux ウィンドウ(herdr ではタブ)を開く(あればペインを組み直す)
 #          taskenv --prune                                           # 全リポで git worktree prune
 #   --base <ref>:    新ブランチの派生元。既定は各リポの origin default branch(= origin/main)
 #   --slot <n>:      ポートスロットを明示指定(既定: 空いている最小の番号)
@@ -313,6 +313,10 @@ open_task_window() {
   local win left="" launch_claude=0 listing id lft mark path r x d
   local area area_pct rest p n k cols rows rows_base rows_rem idx c j pf
 
+  if [ "$(mux_backend)" = herdr ]; then
+    open_task_tab_herdr "$task" "$@"
+    return
+  fi
   if [ -z "${TMUX:-}" ]; then
     echo "taskenv: tmux セッション外のため new-window はスキップしました($taskdir を手動で開いてください)" >&2
     return 0
@@ -479,6 +483,246 @@ open_task_window() {
   tmux select-pane -t "$left"
 }
 
+# ---- herdr: tmux のウィンドウの代わりにタブで同じ配置を作る -------------------
+# tmux とは単位の対応が セッション→ワークスペース、ウィンドウ→タブ、ペイン→ペイン。
+# 新しいタブは呼び出したペインのワークスペースに作る(tmux の new-window と同じ)。
+# 組み直しの流れ(退避 → 格子に戻す)も tmux 版と同じ。違うのは次の点:
+#   - tmux のユーザーオプション(@taskenv_*)が無いので、印はペインのラベルで付ける
+#     (claude / リポ名)。タブはラベル = タスク名で、タスク配下にいるペインを持つもので探す
+#   - pane move は同じタブの中だと何もしない(same_tab)ので、必ず別タブへ退避してから戻す。
+#     退避先のタブは最後のペインが出ていくと herdr が自動で閉じる
+#   - --ratio は分割元(左・上)の割合。tmux の -l(新しいペインの割合)とは逆
+#   - split-window -b -f(左端に全高で差し込む)が無いので、claude のペインを閉じていた
+#     場合は新しいタブを作り、既存のペインをそちらへ移す(元のタブは空になって消える)
+
+# いま動いているマルチプレクサ。入れ子のときは内側を選ぶ(TERM_PROGRAM は内側が上書きする)
+mux_backend() {
+  case "${TERM_PROGRAM:-}" in
+    herdr) echo herdr; return ;;
+    tmux) echo tmux; return ;;
+  esac
+  if [ -n "${TMUX:-}" ]; then
+    echo tmux
+  elif [ "${HERDR_ENV:-}" = 1 ]; then
+    echo herdr
+  fi
+}
+
+# CLI に無い操作(ID 指定のペインフォーカス)はソケット API を直接呼ぶ
+herdr_call() {
+  printf '{"id":"taskenv","method":"%s","params":%s}\n' "$1" "$2" |
+    nc -U -w 2 "${HERDR_SOCKET_PATH:?}" >/dev/null 2>&1 || true
+}
+
+# tmux の -l <pct>%(新しいペインの割合)を herdr の --ratio(分割元の割合)に換算する
+herdr_ratio() { awk -v p="$1" 'BEGIN { printf "%.4f", 1 - p / 100 }'; }
+
+herdr_find_task_tab() {
+  local task="$1" taskdir="$2" tabs panes
+  tabs=$(herdr tab list 2>/dev/null) || return 0
+  panes=$(herdr pane list 2>/dev/null) || return 0
+  jq -rn --argjson T "$tabs" --argjson P "$panes" --arg t "$task" --arg d "$taskdir" '
+    [$T.result.tabs[] | select(.label == $t) | .tab_id] as $cand
+    | first($P.result.panes[]
+        | select(.tab_id as $x | any($cand[]; . == $x))
+        | select(.cwd == $d or (.cwd | startswith($d + "/")))
+        | .tab_id) // empty'
+}
+
+# タブのペインを並び順に「id x ラベル cwd」(タブ区切り)で出す。空のラベルは -
+herdr_tab_panes() {
+  local tab="$1" panes any layout
+  panes=$(herdr pane list 2>/dev/null | jq -c --arg t "$tab" '[.result.panes[] | select(.tab_id == $t)]')
+  any=$(jq -r '.[0].pane_id // empty' <<<"$panes")
+  [ -n "$any" ] || return 0
+  layout=$(herdr pane layout --pane "$any" 2>/dev/null) || return 0
+  jq -rn --argjson P "$panes" --argjson L "$layout" '
+    ($P | map({key: .pane_id, value: .}) | from_entries) as $by
+    | $L.result.layout.panes[]
+    | $by[.pane_id] as $p
+    | [.pane_id, (.rect.x | tostring), ($p.label // "-"), ($p.cwd // "-")] | @tsv'
+}
+
+# 既存のペインを target の右/下へ移し、移したあとのペイン ID を出す
+#   usage: herdr_move_pane <id> <right|down> <target> <size%>
+herdr_move_pane() {
+  local out
+  out=$(herdr pane move "$1" --tab "$tab" --split "$2" --target-pane "$3" \
+    --ratio "$(herdr_ratio "$4")" --no-focus 2>/dev/null) || return 1
+  [ "$(jq -r '.result.move_result.changed' <<<"$out")" = true ] || return 1
+  jq -r '.result.move_result.pane.pane_id' <<<"$out"
+}
+
+# place_repo_pane の herdr 版。open_task_tab_herdr の local(tab / taskdir / pane_ids / pane_repos)を参照する
+#   usage: herdr_place_repo_pane <right|down> <target> <size%> <repo>
+herdr_place_repo_pane() {
+  local dir="$1" target="$2" pct="$3" r="$4" id="" i out
+  for i in "${!pane_repos[@]}"; do
+    [ "${pane_repos[i]}" = "$r" ] && { id="${pane_ids[i]}"; break; }
+  done
+  if [ -n "$id" ]; then
+    id=$(herdr_move_pane "$id" "$dir" "$target" "$pct") || return 1
+  else
+    out=$(herdr pane split "$target" --direction "$dir" --ratio "$(herdr_ratio "$pct")" \
+      --cwd "$taskdir/$r" --no-focus 2>/dev/null) || return 1
+    id=$(jq -r '.result.pane.pane_id' <<<"$out")
+  fi
+  herdr pane rename "$id" "$r" >/dev/null 2>&1 || true
+  printf '%s' "$id"
+}
+
+open_task_tab_herdr() {
+  local task="$1"
+  shift
+  local taskdir="$project/__tasks/$task"
+  local -a repos=() all=() pane_ids=() pane_repos=() extras=()
+  local tab="" ws left="" launch_claude=0 listing id lft lbl path r x d out
+  local area area_pct rest p n k cols rows rows_base rows_rem idx c j pf
+
+  command -v herdr >/dev/null 2>&1 || { echo "taskenv: herdr が見つかりません" >&2; return 1; }
+  if [ ! -d "$taskdir" ]; then
+    echo "taskenv: タスクディレクトリがないためタブは開きません: $taskdir" >&2
+    return 1
+  fi
+
+  for r in "$@"; do in_list "$r" ${all[@]+"${all[@]}"} || all+=("$r"); done
+  for d in "$taskdir"/*/; do
+    [ -e "$d/.git" ] || continue
+    r="$(basename "$d")"
+    in_list "$r" ${all[@]+"${all[@]}"} || all+=("$r")
+  done
+
+  tab=$(herdr_find_task_tab "$task" "$taskdir")
+  if [ -z "$tab" ]; then
+    out=$(herdr tab create --workspace "${HERDR_WORKSPACE_ID:?}" --cwd "$taskdir" --label "$task" --no-focus) ||
+      { echo "taskenv: タブを作れませんでした" >&2; return 1; }
+    tab=$(jq -r '.result.tab.tab_id' <<<"$out")
+    ws=$(jq -r '.result.tab.workspace_id' <<<"$out")
+    left=$(jq -r '.result.root_pane.pane_id' <<<"$out")
+    launch_claude=1
+  else
+    echo "taskenv: 既存のタブ($tab)にペインを組み直します"
+    ws=$(herdr tab get "$tab" | jq -r '.result.tab.workspace_id')
+    listing=$(herdr_tab_panes "$tab")
+
+    left=$(awk -F'\t' '$3 == "claude" { print $1; exit }' <<<"$listing")
+    [ -n "$left" ] || left=$(awk -F'\t' -v d="$taskdir" '$4 == d && $2 == 0 { print $1; exit }' <<<"$listing")
+    [ -n "$left" ] || left=$(awk -F'\t' -v d="$taskdir" '$4 == d { print $1; exit }' <<<"$listing")
+
+    while IFS=$'\t' read -r id lft lbl path; do
+      [ -n "$id" ] || continue
+      [ "$id" = "$left" ] && continue
+      r=""
+      if [ "$lbl" != "-" ] && in_list "$lbl" ${all[@]+"${all[@]}"}; then
+        r="$lbl"
+      else
+        for x in ${all[@]+"${all[@]}"}; do
+          case "$path" in "$taskdir/$x" | "$taskdir/$x"/*) r="$x"; break ;; esac
+        done
+      fi
+      if [ -n "$r" ] && ! in_list "$r" ${pane_repos[@]+"${pane_repos[@]}"}; then
+        pane_ids+=("$id")
+        pane_repos+=("$r")
+      else
+        extras+=("$id")
+      fi
+    done <<<"$listing"
+
+    if [ -z "$left" ]; then
+      out=$(herdr tab create --workspace "$ws" --cwd "$taskdir" --label "$task" --no-focus) ||
+        { echo "taskenv: claude のペインを作れませんでした" >&2; return 1; }
+      tab=$(jq -r '.result.tab.tab_id' <<<"$out")
+      left=$(jq -r '.result.root_pane.pane_id' <<<"$out")
+      launch_claude=1
+    fi
+
+    for id in ${pane_ids[@]+"${pane_ids[@]}"} ${extras[@]+"${extras[@]}"}; do
+      herdr pane move "$id" --new-tab --workspace "$ws" --label "$task (taskenv 退避)" --no-focus >/dev/null 2>&1 || true
+    done
+  fi
+  herdr pane rename "$left" claude >/dev/null 2>&1 || true
+
+  repos=(${pane_repos[@]+"${pane_repos[@]}"})
+  for r in ${all[@]+"${all[@]}"}; do
+    in_list "$r" ${repos[@]+"${repos[@]}"} || repos+=("$r")
+  done
+
+  k=${#extras[@]}
+  p=""
+  for ((j = 0; j < k; j++)); do
+    if [ -z "$p" ]; then
+      x=$(herdr_move_pane "${extras[j]}" right "$left" "$extra_col_pct") || break
+    else
+      x=$(herdr_move_pane "${extras[j]}" down "$p" "$((100 * (k - j) / (k - j + 1)))") || break
+    fi
+    p="$x"
+  done
+  area_pct=$((100 - claude_pane_pct))
+  [ -n "$p" ] && area_pct=$((100 - 100 * claude_pane_pct / (100 - extra_col_pct)))
+
+  n=${#repos[@]}
+  if [ "$n" -gt 0 ]; then
+    cols=1
+    while [ $((cols * cols)) -lt "$n" ]; do cols=$((cols + 1)); done
+    rows_base=$((n / cols))
+    rows_rem=$((n % cols))
+
+    if ! area=$(herdr_place_repo_pane right "$left" "$area_pct" "${repos[0]}"); then
+      echo "taskenv: タブが狭くペインを作れませんでした(手動で分割してください)" >&2
+      area=""
+    fi
+
+    idx=0
+    for ((c = 0; c < cols; c++)); do
+      [ -n "$area" ] || break
+      rows=$rows_base
+      [ "$c" -lt "$rows_rem" ] && rows=$((rows + 1))
+
+      rest=""
+      if [ $((c + 1)) -lt "$cols" ]; then
+        if ! rest=$(herdr_place_repo_pane right "$area" $((100 * (cols - c - 1) / (cols - c))) "${repos[idx + rows]}"); then
+          echo "taskenv: タブの幅が足りず ${repos[idx + rows]} 以降のペインは置けませんでした" >&2
+          rest=""
+          cols=$((c + 1))
+        fi
+      fi
+
+      p="$area"
+      for ((j = 1; j < rows; j++)); do
+        if ! p=$(herdr_place_repo_pane down "$p" $((100 * (rows - j) / (rows - j + 1))) "${repos[idx + j]}"); then
+          echo "taskenv: タブの高さが足りず ${repos[idx + j]} 以降のペインは置けませんでした" >&2
+          break
+        fi
+      done
+
+      idx=$((idx + rows))
+      area="$rest"
+    done
+  fi
+
+  for id in ${pane_ids[@]+"${pane_ids[@]}"} ${extras[@]+"${extras[@]}"}; do
+    x=$(herdr pane get "$id" 2>/dev/null | jq -r '.result.pane.tab_id // empty')
+    if [ -n "$x" ] && [ "$x" != "$tab" ]; then
+      echo "taskenv: ペイン $id は狭くて戻せなかったため、別タブ $x に残しています" >&2
+    fi
+  done
+
+  if [ "$launch_claude" -eq 1 ]; then
+    if [ -n "$prompt_val" ]; then
+      pf="$taskdir/.taskenv-prompt"
+      printf '%s' "$prompt_val" > "$pf"
+      herdr pane run "$left" "claude \"\$(cat '$pf'; rm -f '$pf')\"" >/dev/null
+    else
+      herdr pane run "$left" claude >/dev/null
+    fi
+  elif [ -n "$prompt_val" ]; then
+    echo "taskenv: 既存のタブに足したため --prompt は使いませんでした(claude は起動し直しません)" >&2
+  fi
+
+  herdr tab focus "$tab" >/dev/null 2>&1 || true
+  herdr_call pane.focus "{\"pane_id\":\"$left\"}"
+}
+
 # ---- --ports: 割り当て状況の表示 --------------------------------------------
 
 if [ "${1:-}" = "--ports" ]; then
@@ -524,7 +768,7 @@ if [ "${1:-}" = "--assign" ]; then
   exit 0
 fi
 
-# ---- --window: 既存タスクの tmux ウィンドウを開く -----------------------------
+# ---- --window: 既存タスクの tmux ウィンドウ(herdr ではタブ)を開く -----------------------------
 # セットアップが途中で失敗した場合(ウィンドウ作成まで到達しない)や、ウィンドウを
 # 閉じてしまった場合に使う。worktree は作らず、タスク配下にあるリポジトリから
 # ペインを組み直すだけ。ウィンドウが残っていれば、新しく作らずにそこで組み直す

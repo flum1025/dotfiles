@@ -13,6 +13,16 @@ curl -fsSL https://raw.githubusercontent.com/flum1025/dotfiles/master/qinstall.s
 `qinstall.sh` が mise を用意し、リポジトリを `~/dotfiles` へ clone、
 グローバル config を seed して `mise bootstrap` を実行する。
 
+`mise bootstrap` の後に、手で次を実行する:
+
+```sh
+herdr integration install claude
+```
+
+`.claude/settings.json` の SessionStart フックが呼ぶ `~/.claude/hooks/herdr-agent-state.sh` を herdr が配置する。
+このスクリプトは herdr が管理していて更新のたびに上書きされるので、dotfiles には入れていない。
+実行するまでは、claude を起動するたびにフックのエラーが出る。
+
 ## 構成
 
 すべて `~/dotfiles/.config/mise/config.toml` に集約:

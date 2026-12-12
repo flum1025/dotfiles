@@ -50,5 +50,7 @@ bindings = [
   { key = "Right", mods = "Alt",     chars = "\u001bF"   },
   { key = "Return", mods = "Command", action = "ToggleFullscreen" },
   { key = "N", mods = "Command", action = "SpawnNewInstance" },
-  { key = "Return", mods = "Shift", chars = "\u001b\r" }
+  { key = "Return", mods = "Shift", chars = "\u001b\r" },
+  # herdr は kitty keyboard protocol を有効にするので Ctrl+[ が Esc と別のキーとして届き、多くのダイアログで閉じられない。Esc そのものを送る
+  { key = "[", mods = "Control", chars = "\u001b" }
 ]

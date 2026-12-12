@@ -29,6 +29,7 @@ tmux = "latest"
 uv = "latest"
 yq = "latest"
 bitwarden = "2026.11.2"
+herdr = "latest"
 
 [settings]
 # node のみ .node-version/.nvmrc を読む(.tool-versions は設定に関わらず常に読まれる)
@@ -65,6 +66,8 @@ registries = [".config/mise/aqua-registry.yaml"]
 "~/.gnupg/gpg-agent.conf" = {}                               # pinentry-mac + キャッシュ延長(commit 署名の再入力を省略)
 "~/.config/zsh" = {}                                          # ディレクトリ丸ごと
 "~/.config/tmux" = {}                                         # ディレクトリ丸ごと
+"~/.config/herdr/config.toml" = {}                           # ~/.config/herdr はソケット・セッションの状態も置くので、ファイル単位で link
+"~/.config/herdr/scripts" = {}                               # keys.command から呼ぶスクリプト
 "~/.config/alacritty/alacritty.toml" = {}
 "~/.config/container/config.toml" = {}                       # Apple container CLI(DNS ドメイン等)
 "~/.config/workmux/config.yaml" = {}

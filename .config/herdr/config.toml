@@ -1,0 +1,100 @@
+# ==========================
+# herdr settings
+# ~/.tmux.conf と同じ操作感になるようにキーを合わせている。
+# 既定値は `herdr --default-config`、検証は `herdr config check`、反映は prefix + r。
+# ==========================
+
+onboarding = false
+
+[keys]
+# prefix は C-z と C-q(tmux と同じ)
+prefix = ["ctrl+z", "ctrl+q"]
+
+# 設定ファイルを再読み込みする(herdr の既定は prefix + R。tmux に合わせて r と入れ替える)
+reload_config = "prefix+r"
+resize_mode = "prefix+shift+r"
+
+# | で左右、- で上下に分割し、c でタブを作る。どれもワークスペース名のディレクトリで開くので、下の [[keys.command]] で割り当てる
+split_vertical = []
+split_horizontal = []
+new_tab = []
+
+# Vim のキーバインドでペインを移動する(h/j/k/l は herdr の既定と同じ)
+focus_pane_left = "prefix+h"
+focus_pane_down = "prefix+j"
+focus_pane_up = "prefix+k"
+focus_pane_right = "prefix+l"
+last_pane = "prefix+semicolon"
+
+# Vim のキーバインドでペインをリサイズする(tmux の -r のような連打はできない。続けて変えるときは resize_mode)
+resize_pane_left = "prefix+shift+h"
+resize_pane_down = "prefix+shift+j"
+resize_pane_up = "prefix+shift+k"
+resize_pane_right = "prefix+shift+l"
+
+# タブ(tmux のウィンドウ)の移動と並べ替え
+previous_tab = "prefix+p"
+next_tab = "prefix+n"
+move_tab_previous = "prefix+<"
+move_tab_next = "prefix+>"
+rename_tab = "prefix+comma"
+
+# prefix + w は tmux の choose-tree のように、ワークスペースとタブだけの一覧で選ぶ(下の [[keys.command]])。
+# 既定で prefix + w に付いているサイドバーのワークスペース選択は使わないので外す。ペインまで出る Go to は既定の prefix + g のまま
+workspace_picker = []
+
+[[keys.command]]
+key = "prefix+w"
+type = "popup"
+command = "~/.config/herdr/scripts/choose-tab.sh"
+width = "60%"
+height = "80%"
+description = "choose tab (like tmux choose-tree)"
+
+# prefix + f は agent だけの一覧から選ぶ(Go to はペインも全部出し、絞り込みも状態ごとしかないため)
+[[keys.command]]
+key = "prefix+f"
+type = "popup"
+command = "~/.config/herdr/scripts/choose-agent.sh"
+width = "90%"
+height = "90%"
+description = "choose agent"
+
+[[keys.command]]
+key = "prefix+|"
+type = "shell"
+command = "~/.config/herdr/scripts/open-in-workspace-dir.sh right"
+description = "split right in workspace dir"
+
+[[keys.command]]
+key = "prefix+minus"
+type = "shell"
+command = "~/.config/herdr/scripts/open-in-workspace-dir.sh down"
+description = "split down in workspace dir"
+
+[[keys.command]]
+key = "prefix+c"
+type = "shell"
+command = "~/.config/herdr/scripts/open-in-workspace-dir.sh tab"
+description = "new tab in workspace dir"
+
+[ui]
+# tmux の new-window と同じく、名前を聞かずにタブを作る
+prompt_new_tab_name = false
+
+# ワークスペース名を新しいペイン・タブのディレクトリに使うので、作るときに名前(~/workspace/projects/foo など)を聞く
+prompt_new_workspace_name = true
+
+# ステータスバー右側: ホスト名と日時(tmux の status-right と同じ書式)
+tab_bar_right = [
+  { type = "hostname" },
+  { type = "datetime", format = "%Y-%m-%d(%a) %H:%M" },
+]
+
+# 通知音は Claude Code の Notification / Stop フック(afplay)で鳴らしているので、二重に鳴らさない
+[ui.sound]
+enabled = false
+
+[theme]
+name = "catppuccin"
+auto_switch = false
